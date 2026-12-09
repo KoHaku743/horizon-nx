@@ -7,6 +7,7 @@ pub(super) enum FrameDraw {
     Calibration(crate::hdr_calibration::Layout),
     Shell(Page),
     RadialName,
+    PlayerName,
     SplitSetup,
     SplitProfiles,
     Studio([f32; 4]),
@@ -69,6 +70,9 @@ impl OptionsUi {
         } else if page == Page::ControllerRadialName && self.radial.screen.naming.is_some() {
             ui::menu_background(batch, atlas, 0.0, 0.0, w.ceil(), h.ceil(), in_world);
             FrameDraw::RadialName
+        } else if page == Page::PlayerName && self.player_name_entry.is_some() {
+            ui::menu_background(batch, atlas, 0.0, 0.0, w.ceil(), h.ceil(), in_world);
+            FrameDraw::PlayerName
         } else if let Some(shell) = self.shell_mut() {
             shell.draw_background(s, batch, atlas, in_world, waiting);
             self.size = (w, h);
@@ -150,6 +154,13 @@ impl OptionsUi {
                     .naming
                     .as_mut()
                     .expect("name entry remains open")
+                    .draw_contents(batch, atlas, cursor);
+                FrameDraw::Complete
+            }
+            FrameDraw::PlayerName => {
+                self.player_name_entry
+                    .as_mut()
+                    .expect("player name entry remains open")
                     .draw_contents(batch, atlas, cursor);
                 FrameDraw::Complete
             }

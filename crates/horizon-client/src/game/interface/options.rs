@@ -131,7 +131,11 @@ impl Game<'_> {
         let minecart_improvements = self.minecart_improvements();
         // Restore fullbright when leaving another server.
         self.hold_fullbright();
+        let offline_name = self.options.offline_player_name();
+        let signed_in = horizon_client::auth::current().map(|a| a.name.clone());
         let ui = &mut self.ui.options;
+        ui.player_name = offline_name;
+        ui.player_name_signed_in = signed_in;
         ui.open_at(!from_title && self.title.is_none(), page);
         ui.minecart_improvements = minecart_improvements;
         ui.languages = lang::available(&[&self.pack.source]);
@@ -541,6 +545,9 @@ impl Game<'_> {
                     let dir = std::path::PathBuf::from("recordings");
                     let _ = std::fs::create_dir_all(&dir);
                     super::packs::open_folder(&dir);
+                }
+                Event::PlayerName(name) => {
+                    self.options.set_offline_player_name(name);
                 }
             }
         }

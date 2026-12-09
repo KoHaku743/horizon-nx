@@ -1198,6 +1198,7 @@ impl Game<'_> {
                     "pvp" => Page::Pvp,
                     "credits" => Page::Credits,
                     "horizon" => Page::Horizon,
+                    "player-name" => Page::PlayerName,
                     "agent" => Page::Agent,
                     other => return Err(format!("unknown options page {other}").into()),
                 };

@@ -31,13 +31,26 @@ pub fn load_or_create(dir: &Path) -> String {
         return name;
     }
     let name = generate(seed());
-    if let Err(e) = fs::write(&path, format!("{KEY}{name}\n")) {
+    if let Err(e) = save(dir, &name) {
         log::warn!(
             "Horizon: could not keep the player name in {}: {e}",
             path.display()
         );
     }
     name
+}
+
+/// Write `name` to `horizon-player.txt` in `dir`, creating `dir` if needed.
+/// Rejects names that fail [`is_valid`] without touching the file.
+pub fn save(dir: &Path, name: &str) -> std::io::Result<()> {
+    if !is_valid(name) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid player name",
+        ));
+    }
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join(FILE), format!("{KEY}{name}\n"))
 }
 
 fn parse(text: &str) -> Option<String> {
@@ -118,5 +131,17 @@ mod tests {
             assert_eq!(load_or_create(&d), name);
             let _ = fs::remove_dir_all(&d);
         }
+    }
+
+    #[test]
+    fn save_persists_valid_names_and_rejects_invalid_ones() {
+        let d = dir("save");
+        save(&d, "Steve_1").unwrap();
+        assert_eq!(load_or_create(&d), "Steve_1");
+        assert!(save(&d, "bad name").is_err());
+        assert!(save(&d, "").is_err());
+        assert!(save(&d, "ThisNameIsTooLong17").is_err());
+        assert_eq!(load_or_create(&d), "Steve_1");
+        let _ = fs::remove_dir_all(&d);
     }
 }
