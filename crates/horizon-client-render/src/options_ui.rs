@@ -1567,6 +1567,8 @@ pub enum Page {
     /// The built-in music tracks, by situation: play one, turn any off
     /// (vanilla's `minecraft:audio/background_music` pools).
     Music,
+    /// Horizon Settings: persistent offline player name (`horizon-player.txt`).
+    PlayerName,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Act {
@@ -1777,6 +1779,8 @@ pub enum Event {
     OpenStudioFolder,
     /// Start playback from the selected Studio recording.
     OpenStudioReplay(std::path::PathBuf),
+    /// Horizon Settings: persist and apply a new offline player name (`horizon-player.txt`).
+    PlayerName(String),
 }
 /// A row of the Music page: the track, and the pool it is played from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1896,6 +1900,12 @@ pub struct OptionsUi {
     pub agent_recording: bool,
     /// The Music page's groups (set by the game when it opens the page).
     pub music_groups: Vec<MusicGroup>,
+    /// Current offline player name (`horizon-player.txt`), populated when options open.
+    pub player_name: String,
+    /// Signed-in Microsoft account name if any, shown as a note on `Page::PlayerName`.
+    pub player_name_signed_in: Option<String>,
+    /// Editor state while `Page::PlayerName` is open.
+    player_name_entry: Option<crate::player_name_ui::PlayerNameEntry>,
     /// Keyboard focus: the interactive target currently focused.
     focus: Option<FocusId>,
     /// The focus came from keyboard or pad navigation, so the mouse wheel steps it
@@ -1991,6 +2001,9 @@ impl Default for OptionsUi {
             agent_status: Vec::new(),
             agent_recording: false,
             music_groups: Vec::new(),
+            player_name: String::new(),
+            player_name_signed_in: None,
+            player_name_entry: None,
             focus: None,
             focus_from_keyboard: false,
             can_change_value: false,
@@ -2335,6 +2348,7 @@ impl OptionsUi {
                     .as_ref()
                     .is_some_and(|p| p.search_focused()),
                 Page::ControllerRadialName => self.radial_name_typing(),
+                Page::PlayerName => self.player_name_entry.as_ref().is_some_and(|e| e.typing()),
                 _ => match self.shell() {
                     Some(shell) => shell.typing(),
                     None => self.settings_search_active(),
@@ -2480,6 +2494,12 @@ impl OptionsUi {
         if page == Page::Studio {
             self.studio.refresh();
         }
+        if page == Page::PlayerName {
+            self.player_name_entry = Some(crate::player_name_ui::PlayerNameEntry::new(
+                &self.player_name,
+                self.player_name_signed_in.clone(),
+            ));
+        }
     }
     /// A controller's or the keyboard's focus landed on `rect`: a row of a shell screen's list
     /// that is partly hidden scrolls all into view. How far it moved down, when it moved.
@@ -2539,6 +2559,7 @@ impl OptionsUi {
             Page::SplitProfiles => "horizon.pages.split_profiles",
             Page::SplitSetup => "horizon.pages.split_setup",
             Page::Music => "horizon.pages.music",
+            Page::PlayerName => "horizon.pages.player_name",
         }
     }
     fn scrollbar_x(&self, width: f32) -> f32 {
@@ -3270,6 +3291,18 @@ impl OptionsUi {
         if self.page() == Page::ControllerRadialName {
             return self.click_radial_name(s, atlas, (x, y), size, drag || right);
         }
+        if self.page() == Page::PlayerName {
+            if drag || right {
+                return Vec::new();
+            }
+            let action = self
+                .player_name_entry
+                .as_mut()
+                .map_or(crate::player_name_ui::Action::Nothing, |e| {
+                    e.click(atlas, (x, y), size)
+                });
+            return self.player_name_events(action, s);
+        }
         if self.shell().is_some() {
             // Waiting on a controller button: a click cancels the wait.
             if !drag && self.selected_pad_action.take().is_some() {
@@ -3993,6 +4026,7 @@ impl OptionsUi {
                 }
             }
             Page::Mods => self.mods_screen = None,
+            Page::PlayerName => self.player_name_entry = None,
             // Browse mods may have installed some: the list is made again.
             Page::ModBrowser => self.mods_screen = None,
             Page::Packs => {
@@ -4022,6 +4056,27 @@ impl OptionsUi {
         }
         events
     }
+    fn player_name_events(
+        &mut self,
+        action: crate::player_name_ui::Action,
+        s: &mut Settings,
+    ) -> Vec<Event> {
+        use crate::player_name_ui::Action;
+        match action {
+            Action::Nothing => Vec::new(),
+            Action::Save(name) => {
+                self.player_name = name.clone();
+                let mut events = vec![Event::ButtonClick, Event::PlayerName(name)];
+                events.extend(self.back(s));
+                events
+            }
+            Action::Back => {
+                let mut events = vec![Event::ButtonClick];
+                events.extend(self.back(s));
+                events
+            }
+        }
+    }
     /// Typed text (the language search box).
     pub fn type_text(&mut self, atlas: &HudAtlas, text: &str) {
         if self.resource_error.is_some() {
@@ -4047,6 +4102,10 @@ impl OptionsUi {
             self.split_profiles.type_text(text);
         } else if self.page() == Page::ControllerRadialName {
             self.type_radial_name(text);
+        } else if self.page() == Page::PlayerName {
+            if let Some(entry) = &mut self.player_name_entry {
+                entry.type_text(text);
+            }
         } else if let Some(shell) = self.shell_mut() {
             if shell.typing() {
                 shell.type_text(text);
@@ -4093,6 +4152,12 @@ impl OptionsUi {
         }
         if self.page() == Page::ControllerRadialName {
             return self.radial_name_shortcut(shortcut, clipboard);
+        }
+        if self.page() == Page::PlayerName {
+            return self
+                .player_name_entry
+                .as_mut()
+                .is_some_and(|e| e.shortcut(shortcut, clipboard));
         }
         if let Some(shell) = self.shell_mut() {
             return shell.shortcut(shortcut, clipboard);
@@ -4286,6 +4351,16 @@ impl OptionsUi {
         }
         if self.page() == Page::ControllerRadialName {
             return self.radial_name_key(s, key, text);
+        }
+        if self.page() == Page::PlayerName {
+            let ctrl = self.modifiers & crate::mod_list::CONTROL != 0;
+            let action = self
+                .player_name_entry
+                .as_mut()
+                .map_or(crate::player_name_ui::Action::Nothing, |e| {
+                    e.key(key, text, ctrl, shift)
+                });
+            return self.player_name_events(action, s);
         }
 
         // The size it was drawn at; before the first draw, one its keys can lay out at.
@@ -7923,6 +7998,7 @@ mod tests {
                 Page::Studio,
                 Page::Agent,
                 Page::ModBrowser,
+                Page::PlayerName,
             ]
         );
         // No AI hides the AI Agent page.
@@ -7951,6 +8027,45 @@ mod tests {
         assert!(acts.contains(&&Act::CopyAgentDetails));
         ui.stack = vec![Page::Main, Page::Controls];
         assert!(pushes(&mut ui).contains(&Page::Controller));
+    }
+
+    #[test]
+    fn player_name_page_validates_and_emits_saved_name() {
+        use winit::keyboard::KeyCode as K;
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.player_name = "Player00042".into();
+        ui.show(Page::Horizon);
+        ui.push(Page::PlayerName);
+        assert!(ui.typing());
+
+        // Replace with an invalid name (contains space): Enter must not save or leave the page.
+        ui.type_text(&atlas, " ");
+        let events = ui.key(&mut s, &atlas, K::Enter, None);
+        assert!(events.is_empty());
+        assert_eq!(ui.page(), Page::PlayerName);
+
+        // Clear and type a valid name, then press Enter to save.
+        for _ in 0..20 {
+            ui.key(&mut s, &atlas, K::Backspace, None);
+        }
+        ui.type_text(&atlas, "Alex_2");
+        let events = ui.key(&mut s, &atlas, K::Enter, None);
+        assert!(
+            events.contains(&Event::PlayerName("Alex_2".into())),
+            "expected Event::PlayerName, got {events:?}"
+        );
+        assert_eq!(ui.player_name, "Alex_2");
+        assert_eq!(ui.page(), Page::Horizon);
+
+        // Escape cancels without emitting Event::PlayerName.
+        ui.push(Page::PlayerName);
+        ui.type_text(&atlas, "X");
+        let events = ui.key(&mut s, &atlas, K::Escape, None);
+        assert!(!events.iter().any(|e| matches!(e, Event::PlayerName(_))));
+        assert_eq!(ui.player_name, "Alex_2");
+        assert_eq!(ui.page(), Page::Horizon);
     }
 
     #[test]

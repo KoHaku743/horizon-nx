@@ -87,6 +87,7 @@ pub(super) fn horizon_page_tooltip(page: Page) -> Option<&'static str> {
         Page::Mods => "horizon.pages.mods.tooltip",
         Page::SplitSetup => "horizon.pages.split_setup.tooltip",
         Page::Music => "horizon.pages.music.tooltip",
+        Page::PlayerName => "horizon.pages.player_name.tooltip",
         _ => return None,
     })
 }
@@ -133,7 +134,10 @@ impl OptionsUi {
                     Some(self.extra_button(s, crate::extras::Item::NoAi)),
                 )
             },
-            Row::Buttons(open("horizon.mods.browse", Page::ModBrowser), None),
+            Row::Buttons(
+                open("horizon.mods.browse", Page::ModBrowser),
+                Some(open("horizon.pages.open.player_name", Page::PlayerName)),
+            ),
         ];
         self.added_entries(&mut rows);
         rows

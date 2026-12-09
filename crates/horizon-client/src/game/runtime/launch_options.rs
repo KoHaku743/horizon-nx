@@ -84,6 +84,43 @@ pub(crate) struct Options {
     pub(super) session_stdin: bool,
 }
 
+/// Cached `horizon-player.txt` value per player directory so per-frame HUD queries avoid disk I/O.
+static KEPT_OFFLINE_NAME: std::sync::Mutex<Option<(std::path::PathBuf, String)>> =
+    std::sync::Mutex::new(None);
+
+/// Read (or create) the persistent offline name from `horizon-player.txt`, cached per folder.
+pub(in crate::game) fn load_offline_player_name() -> String {
+    if std::env::current_dir().is_err() {
+        return horizon_client::offline_name::generate(0);
+    }
+    let dir = horizon_client::logging::player_dir();
+    let mut kept = KEPT_OFFLINE_NAME.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, name)) = kept.as_ref()
+        && *at == dir
+    {
+        return name.clone();
+    }
+    let name = horizon_client::offline_name::load_or_create(&dir);
+    *kept = Some((dir, name.clone()));
+    name
+}
+
+/// Persist `name` to `horizon-player.txt` and refresh the in-memory cache.
+pub(in crate::game) fn save_offline_player_name(name: &str) {
+    if !horizon_client::offline_name::is_valid(name) || std::env::current_dir().is_err() {
+        return;
+    }
+    let dir = horizon_client::logging::player_dir();
+    if let Err(e) = horizon_client::offline_name::save(&dir, name) {
+        log::warn!(
+            "Horizon: could not save the player name in {}: {e}",
+            dir.join(horizon_client::offline_name::FILE).display()
+        );
+    }
+    let mut kept = KEPT_OFFLINE_NAME.lock().unwrap_or_else(|e| e.into_inner());
+    *kept = Some((dir, name.to_owned()));
+}
+
 impl Options {
     /// Whether this `Game` is the process's client start: not a dedicated server, and not
     /// a splitscreen guest, whose `run` is another local player joining the same process.
@@ -95,23 +132,29 @@ impl Options {
     /// The HUD asks every frame: reading `horizon-player.txt` each time was ~13% of the
     /// Switch's main-thread waits in a 12-minute profile, on an SD card read.
     pub(super) fn player_name(&self) -> String {
-        static KEPT: std::sync::Mutex<Option<(std::path::PathBuf, String)>> =
-            std::sync::Mutex::new(None);
-        self.player_name.clone().unwrap_or_else(|| {
-            if std::env::current_dir().is_err() {
-                return horizon_client::offline_name::generate(0);
-            }
-            let dir = horizon_client::logging::player_dir();
-            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((at, name)) = kept.as_ref()
-                && *at == dir
-            {
-                return name.clone();
-            }
-            let name = horizon_client::offline_name::load_or_create(&dir);
-            *kept = Some((dir, name.clone()));
-            name
-        })
+        self.player_name
+            .clone()
+            .unwrap_or_else(load_offline_player_name)
+    }
+    /// The offline player name shown in Horizon Settings (`horizon-player.txt`, or the active
+    /// offline override when not signed into a Microsoft account).
+    pub(in crate::game) fn offline_player_name(&self) -> String {
+        if horizon_client::auth::current().is_some() {
+            load_offline_player_name()
+        } else {
+            self.player_name()
+        }
+    }
+    /// Persist a new offline player name to `horizon-player.txt` and apply it immediately
+    /// when playing offline.
+    pub(in crate::game) fn set_offline_player_name(&mut self, name: String) {
+        if !horizon_client::offline_name::is_valid(&name) {
+            return;
+        }
+        save_offline_player_name(&name);
+        if horizon_client::auth::current().is_none() {
+            self.player_name = None;
+        }
     }
     /// The command line, then what it asks of the process: the game folder, the account.
     /// A bad command line is a [`launch_api::UsageError`] (exit code 2, no crash report).

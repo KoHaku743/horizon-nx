@@ -575,6 +575,12 @@ impl Loading {
     }
 
     fn open_menu_options(&mut self, page: Page) {
+        self.menu.options.player_name = self.options.as_ref().map_or_else(
+            super::launch_options::load_offline_player_name,
+            Options::offline_player_name,
+        );
+        self.menu.options.player_name_signed_in =
+            horizon_client::auth::current().map(|a| a.name.clone());
         self.menu.options.open_at(false, page);
         self.menu.options.languages = horizon_client::lang::available(&[
             &horizon_assets::resource_source::ResourceSource::directory(self.menu.root.clone()),
@@ -768,6 +774,13 @@ impl Loading {
                     self.menu.options_open = false;
                     self.menu.dragging = false;
                     self.menu.pending = Some(PendingWorldEntry::StudioReplay(path));
+                }
+                Event::PlayerName(name) => {
+                    if let Some(options) = &mut self.options {
+                        options.set_offline_player_name(name);
+                    } else {
+                        super::launch_options::save_offline_player_name(&name);
+                    }
                 }
             }
         }
