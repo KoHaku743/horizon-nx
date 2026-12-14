@@ -139,7 +139,13 @@ impl Game<'_> {
         if self.carried.is_some() {
             return None;
         }
-        let stack = self.slot_mut(*slot).clone()?;
+        // The crafting result (200) is computed, not stored, and never splits: the menu takes
+        // the whole result. `slot_mut` has no storage for it and indexed the 36-slot
+        // inventory with 200, a panic (issue #15).
+        if *slot == 200 {
+            return None;
+        }
+        let stack = self.slot_view(*slot)?;
         (stack.count > 1).then(|| (*slot, stack.count, stack.count.div_ceil(2)))
     }
     /// Whether the menu did the split `split_click` described: the hand took the upper half and
@@ -149,8 +155,7 @@ impl Game<'_> {
         let carried = self.carried.as_ref().is_some_and(|c| c.count == half);
         carried
             && self
-                .slot_mut(slot)
-                .clone()
+                .slot_view(slot)
                 .is_some_and(|s| s.count.saturating_add(half) == before)
     }
     /// Several clicks on one menu instance (a quick craft drag is three).
