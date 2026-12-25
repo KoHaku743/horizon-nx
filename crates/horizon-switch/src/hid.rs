@@ -1,6 +1,6 @@
 //! libnx's HID: player 1 plus the handheld controls (libnx merges them), and the touch screen.
 //! The `PadState` layout and the pad calls are the ones bevy-horizon's `input.rs` runs on hardware;
-//! the touch layout follows switch/services/hid.h (checked by the size assertions below).
+//! the touch, keyboard and mouse layouts follow switch/services/hid.h (size-checked below).
 use crate::{Frame, Pointer, Raw, Touch, TouchTracker, Tracker, style};
 
 #[repr(C)]
@@ -49,10 +49,34 @@ struct TouchScreenState {
     touches: [TouchState; 16],
 }
 
+#[repr(C)]
+#[derive(Default, Copy, Clone)]
+struct KeyboardHidState {
+    sampling_number: u64,
+    modifiers: u64,
+    keys: [u64; 4],
+}
+
+#[repr(C)]
+#[derive(Default, Copy, Clone)]
+struct MouseHidState {
+    sampling_number: u64,
+    x: i32,
+    y: i32,
+    delta_x: i32,
+    delta_y: i32,
+    wheel_delta_x: i32,
+    wheel_delta_y: i32,
+    buttons: u32,
+    attributes: u32,
+}
+
 const _: () = {
     assert!(size_of::<PadState>() == 56);
     assert!(size_of::<TouchState>() == 40);
     assert!(size_of::<TouchScreenState>() == 656);
+    assert!(size_of::<KeyboardHidState>() == 48);
+    assert!(size_of::<MouseHidState>() == 40);
 };
 
 unsafe extern "C" {
@@ -61,6 +85,10 @@ unsafe extern "C" {
     fn padUpdate(state: *mut PadState);
     fn hidInitializeTouchScreen();
     fn hidGetTouchScreenStates(states: *mut TouchScreenState, count: usize) -> usize;
+    fn hidInitializeKeyboard();
+    fn hidGetKeyboardStates(states: *mut KeyboardHidState, count: usize) -> usize;
+    fn hidInitializeMouse();
+    fn hidGetMouseStates(states: *mut MouseHidState, count: usize) -> usize;
     fn appletMainLoop() -> bool;
     fn appletGetOperationMode() -> u32;
     fn appletGetFocusState() -> u32;
@@ -120,6 +148,80 @@ impl TouchScreen {
 impl Default for TouchScreen {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The latest USB/Bluetooth keyboard report from libnx. Key indices are USB HID usages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyboardState {
+    pub modifiers: u64,
+    pub keys: [u64; 4],
+}
+
+impl KeyboardState {
+    pub fn is_pressed(&self, usage: u8) -> bool {
+        self.keys[usize::from(usage) / 64] & (1 << (usage % 64)) != 0
+    }
+}
+
+/// The latest mouse report from libnx. Position and motion are in Switch screen coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MouseState {
+    pub connected: bool,
+    pub x: i32,
+    pub y: i32,
+    pub delta_x: i32,
+    pub delta_y: i32,
+    pub wheel_delta_x: i32,
+    pub wheel_delta_y: i32,
+    pub buttons: u32,
+}
+
+/// USB/Bluetooth keyboard and mouse input for the window system.
+pub struct KeyboardMouse;
+
+impl KeyboardMouse {
+    pub fn new() -> Self {
+        // SAFETY: these libnx HID services are initialized before their state is polled.
+        unsafe {
+            hidInitializeKeyboard();
+            hidInitializeMouse();
+        }
+        Self
+    }
+
+    pub fn poll_keyboard(&mut self) -> Option<KeyboardState> {
+        let mut state = core::mem::MaybeUninit::<KeyboardHidState>::uninit();
+        // SAFETY: the one-element output buffer is writable for the requested count.
+        if unsafe { hidGetKeyboardStates(state.as_mut_ptr(), 1) } == 0 {
+            return None;
+        }
+        // SAFETY: libnx initialized the requested state when it returned a nonzero count.
+        let state = unsafe { state.assume_init() };
+        Some(KeyboardState {
+            modifiers: state.modifiers,
+            keys: state.keys,
+        })
+    }
+
+    pub fn poll_mouse(&mut self) -> Option<MouseState> {
+        let mut state = core::mem::MaybeUninit::<MouseHidState>::uninit();
+        // SAFETY: the one-element output buffer is writable for the requested count.
+        if unsafe { hidGetMouseStates(state.as_mut_ptr(), 1) } == 0 {
+            return None;
+        }
+        // SAFETY: libnx initialized the requested state when it returned a nonzero count.
+        let state = unsafe { state.assume_init() };
+        Some(MouseState {
+            connected: state.attributes & (1 << 1) != 0,
+            x: state.x,
+            y: state.y,
+            delta_x: state.delta_x,
+            delta_y: state.delta_y,
+            wheel_delta_x: state.wheel_delta_x,
+            wheel_delta_y: state.wheel_delta_y,
+            buttons: state.buttons,
+        })
     }
 }
 
@@ -193,4 +295,22 @@ fn read_touch(tracker: &mut TouchTracker) -> Pointer {
             .collect()
     };
     tracker.update(&touches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeyboardState;
+
+    #[test]
+    fn keyboard_usages_read_across_the_hid_bitset_words() {
+        let state = KeyboardState {
+            modifiers: 0,
+            keys: [1 << 4, 1 << 6, 0, 1 << 63],
+        };
+        assert!(state.is_pressed(4));
+        assert!(state.is_pressed(70));
+        assert!(state.is_pressed(255));
+        assert!(!state.is_pressed(5));
+        assert!(!state.is_pressed(254));
+    }
 }

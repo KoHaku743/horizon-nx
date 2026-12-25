@@ -30,13 +30,15 @@ Cargo `[patch]` tables passed with `--config`, so desktop builds are unchanged:
 |---|---|---|
 | libc, getrandom 0.2 and 0.4, memmap2, rustix, ring, cpal, raw-window-handle | bevy-horizon's `patches/` | newlib's types on Horizon, libnx's audio renderer, the Horizon window handle |
 | wgpu, wgpu-core, wgpu-core-deps-windows-linux-android, getrandom 0.3 | `third_party/`, from upstream PR #4532 | the Vulkan backend on `target_os = "horizon"` |
-| winit | `third_party/winit`, from PR #4532, adapted | a Horizon backend: one full-screen window, the touch screen as a pointer. Adapted to this port: the game drains the applet's messages itself, and the loop hands HOME and sleep to `horizon_nx::suspend_until_out_of_background` |
+| winit | `third_party/winit`, from PR #4532, adapted | a Horizon backend: one full-screen window, touch input as a pointer, and libnx keyboard/mouse reports as standard winit key, button, wheel, cursor and raw-motion events. Adapted to this port: the game drains the applet's messages itself, and the loop hands HOME and sleep to `horizon_nx::suspend_until_out_of_background` |
 | mio | `third_party/mio` (1.2.5) | the Switch's `poll(2)` types, `Waker` on Horizon, and a waker that sends a UDP datagram to itself (libnx has no pipe) |
 | socket2 | `third_party/socket2` (0.5.10) | without the socket options libnx lacks; `sendmsg`/`recvmsg` report unsupported |
 | arboard, if-addrs, fs4 | `packaging/switch/stubs/` | stand-ins with the few calls the game makes: no clipboard, the console's one address, free space through `statvfs` |
 
 `crates/horizon-switch` (from PR #4532, without its runtime: `horizon-nx` is the runtime) is what
-the winit backend reads: focus, docking, the touch screen.
+the winit backend reads: focus, docking, the touch screen and attached HID keyboards and mice.
+Keyboard reports use USB HID key positions and a US text mapping; the Switch backend does not yet
+read the connected keyboard's active layout or provide IME composition.
 
 ## Not known to match the workshop
 
